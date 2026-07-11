@@ -36,9 +36,8 @@
         <span class="icon-badge icon-badge--violet"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="14" rx="2"/><path d="m3 13 4-4a2 2 0 0 1 2.8 0L14 13"/><path d="m13 12 1.5-1.5a2 2 0 0 1 2.8 0L21 14"/><circle cx="8.5" cy="7.5" r="1.5"/></svg></span>
         <h2>Image Gallery <span id="galleryCount" style="font-weight:400;letter-spacing:0;color:var(--dim);margin-left:4px;"></span></h2>
       </div>
-      <div class="note" style="margin-bottom:11px;">Every image you import is saved here on this device, so it's still here next time — click one to drop it back onto the sheet.</div>
-      <div id="galleryGrid" class="gallery-grid"><div class="empty-note">No imported images yet.</div></div>
-      <button class="btn small full" id="galleryClearBtn" style="margin-top:11px;" disabled>Clear Gallery</button>
+      <div class="note" style="margin-bottom:11px;">Every image you import is saved here on this device and can be sorted into folders — opens in its own window so it stays out of your way.</div>
+      <button class="btn small full" id="openGalleryBtn">Open Image Gallery</button>
     </div>
 
     <div class="section">
@@ -197,6 +196,28 @@
       <button class="minBtn" id="closeItemsModal" title="Close">✕</button>
     </div>
     <div class="modal-body" id="itemsModalList"></div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="galleryModalOverlay">
+  <div class="modal-panel">
+    <div class="modal-header">
+      <h3>Image Gallery</h3>
+      <button class="minBtn" id="closeGalleryModal" title="Close">✕</button>
+    </div>
+    <div class="gallery-modal-body">
+      <div class="gallery-folder-col">
+        <div id="galleryFolderList"></div>
+        <div class="gallery-new-folder-row">
+          <input type="text" class="miniinput" id="newFolderInput" placeholder="New folder…" maxlength="40">
+          <button class="btn small" id="newFolderBtn" title="Create folder">+</button>
+        </div>
+      </div>
+      <div class="gallery-main-col">
+        <div id="galleryGrid" class="gallery-grid"><div class="empty-note">No imported images yet.</div></div>
+        <button class="btn small full" id="galleryClearBtn" style="margin-top:11px;" disabled>Clear Gallery</button>
+      </div>
+    </div>
   </div>
 </div>
 
