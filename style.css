@@ -206,12 +206,37 @@
 
   .empty-note{color:var(--dim-soft);font-size:12px;text-align:center;padding:20px 0;}
 
-  /* image gallery — remembers every imported design across sessions */
-  .gallery-grid{
-    display:grid;grid-template-columns:repeat(4,1fr);gap:8px;
-    max-height:230px;overflow-y:auto;padding-right:2px;
+  /* image gallery popup — floats independently like the Items window so it
+     never eats sidebar space or covers the sheet */
+  #galleryModalOverlay{width:600px;max-width:92vw;left:340px;right:auto;top:88px;}
+  .gallery-modal-body{display:flex;flex:1;min-height:0;overflow:hidden;}
+  .gallery-folder-col{
+    width:150px;flex:none;border-right:1px solid var(--border-soft);
+    display:flex;flex-direction:column;padding:10px;overflow-y:auto;
   }
-  .gallery-grid .empty-note{grid-column:1/-1;padding:14px 0;}
+  .gallery-folder-row{
+    display:flex;align-items:center;gap:6px;padding:7px 8px;border-radius:7px;cursor:pointer;
+    font-size:12px;color:var(--dim);
+  }
+  .gallery-folder-row:hover{background:var(--surface-2);color:var(--ink);}
+  .gallery-folder-row.active{background:var(--accent-wash);color:var(--accent-bright);font-weight:700;}
+  .gallery-folder-row .fname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;}
+  .gallery-folder-row .fcount{font-family:var(--mono);font-size:10.5px;color:var(--dim-soft);flex:none;}
+  .gallery-folder-row .frm{
+    display:none;flex:none;background:none;border:none;color:var(--dim);font-size:10px;
+    padding:0 2px;border-radius:4px;
+  }
+  .gallery-folder-row:hover .frm{display:inline-block;}
+  .gallery-folder-row .frm:hover{color:var(--danger);}
+  .gallery-new-folder-row{display:flex;gap:5px;margin-top:8px;padding-top:10px;border-top:1px solid var(--border-soft);}
+  .gallery-new-folder-row input{flex:1;min-width:0;font-size:11.5px;padding:6px 8px;}
+  .gallery-new-folder-row button{flex:none;padding:6px 10px;font-size:14px;font-weight:700;}
+
+  .gallery-main-col{flex:1;min-width:0;padding:12px;overflow-y:auto;}
+  .gallery-grid{
+    display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:9px;
+  }
+  .gallery-grid .empty-note{grid-column:1/-1;padding:24px 0;}
   .gallery-cell{
     position:relative;aspect-ratio:1/1;border-radius:8px;overflow:hidden;cursor:pointer;
     background:
@@ -225,13 +250,29 @@
   }
   .gallery-cell:hover{border-color:var(--accent-bright);}
   .gallery-cell img{max-width:82%;max-height:82%;object-fit:contain;pointer-events:none;}
-  .gallery-cell .gallery-rm{
-    position:absolute;top:3px;right:3px;width:17px;height:17px;border-radius:50%;
-    background:rgba(8,8,12,0.8);color:var(--dim);border:none;font-size:9px;line-height:1;
-    display:flex;align-items:center;justify-content:center;padding:0;opacity:0;transition:opacity .12s ease;
+  .gallery-cell-actions{
+    position:absolute;top:3px;right:3px;display:flex;gap:3px;opacity:0;transition:opacity .12s ease;
   }
-  .gallery-cell:hover .gallery-rm{opacity:1;}
-  .gallery-cell .gallery-rm:hover{color:var(--danger);background:rgba(8,8,12,0.95);}
+  .gallery-cell:hover .gallery-cell-actions{opacity:1;}
+  .gallery-cell-actions button{
+    width:18px;height:18px;border-radius:50%;background:rgba(8,8,12,0.8);color:var(--dim);
+    border:none;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center;padding:0;
+  }
+  .gallery-cell-actions .gallery-move:hover{color:var(--accent-bright);background:rgba(8,8,12,0.95);}
+  .gallery-cell-actions .gallery-rm:hover{color:var(--danger);background:rgba(8,8,12,0.95);}
+
+  /* small floating menu for moving a gallery image into a folder — appended
+     to <body> so it can't be clipped by the popup's own scroll container */
+  .gallery-move-menu{
+    position:fixed;z-index:120;min-width:130px;max-width:220px;background:var(--card);
+    border:1px solid var(--border);border-radius:var(--radius-sm);box-shadow:0 16px 40px rgba(0,0,0,0.5);
+    padding:5px;display:flex;flex-direction:column;gap:1px;max-height:220px;overflow-y:auto;
+  }
+  .gallery-move-menu button{
+    text-align:left;background:none;border:none;color:var(--ink);font-size:12px;padding:7px 9px;
+    border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  }
+  .gallery-move-menu button:hover{background:var(--accent-wash);color:var(--accent-bright);}
 
   .footer-actions{flex:none;padding:14px 14px 16px;display:flex;flex-direction:column;gap:9px;background:var(--sidebar-bg);border-top:1px solid var(--border-soft);}
   .btn-with-popout{display:flex;align-items:stretch;gap:8px;}
