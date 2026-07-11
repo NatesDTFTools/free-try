@@ -10,6 +10,8 @@
   const $ = (s)=>document.querySelector(s);
   const fileInput = $('#fileInput'), drop = $('#drop');
   const galleryGridEl = $('#galleryGrid'), galleryCountEl = $('#galleryCount'), galleryClearBtn = $('#galleryClearBtn');
+  const openGalleryBtn = $('#openGalleryBtn'), galleryModalOverlay = $('#galleryModalOverlay'), closeGalleryModalBtn = $('#closeGalleryModal');
+  const galleryFolderListEl = $('#galleryFolderList'), newFolderInput = $('#newFolderInput'), newFolderBtn = $('#newFolderBtn');
   const sheetCanvas = $('#sheetCanvas'), sheetWrap = $('#sheetWrap'), itemLayer = $('#itemLayer');
   const infoPanel = $('#infoPanel');
   const itemListEl = $('#itemList'), itemCountEl = $('#itemCount');
@@ -484,9 +486,13 @@
   // the current sheet — and it dedupes automatically if the same file (or a
   // renamed copy of it) gets dropped in again. TIFFs are stored byte-for-byte
   // so a re-import from the gallery still carries its baked-in W1 channel.
+  // The gallery lives in its own floating window (like the Items pop-out)
+  // so it never eats sidebar space or covers the sheet, and images can be
+  // sorted into user-created folders to stay organized.
   const GALLERY_DB_NAME = 'gangSheetGallery';
-  const GALLERY_DB_VERSION = 1;
+  const GALLERY_DB_VERSION = 2;
   const GALLERY_STORE = 'images';
+  const FOLDER_STORE = 'folders';
   let galleryDbPromise = null;
   function openGalleryDb(){
     if(galleryDbPromise) return galleryDbPromise;
@@ -497,6 +503,9 @@
         const db = req.result;
         if(!db.objectStoreNames.contains(GALLERY_STORE)){
           db.createObjectStore(GALLERY_STORE, {keyPath:'hash'});
+        }
+        if(!db.objectStoreNames.contains(FOLDER_STORE)){
+          db.createObjectStore(FOLDER_STORE, {keyPath:'name'});
         }
       };
       req.onsuccess = ()=>resolve(req.result);
@@ -551,6 +560,63 @@
       tx.onerror = ()=>reject(tx.error);
     });
   }
+  async function galleryMoveToFolder(hash, folderName){
+    const db = await openGalleryDb();
+    return new Promise((resolve,reject)=>{
+      const tx = db.transaction(GALLERY_STORE,'readwrite');
+      const store = tx.objectStore(GALLERY_STORE);
+      const getReq = store.get(hash);
+      getReq.onsuccess = ()=>{
+        const rec = getReq.result;
+        if(rec){ rec.folder = folderName; store.put(rec); }
+      };
+      tx.oncomplete = resolve;
+      tx.onerror = ()=>reject(tx.error);
+    });
+  }
+  async function folderGetAll(){
+    try{
+      const db = await openGalleryDb();
+      return await new Promise((resolve,reject)=>{
+        const tx = db.transaction(FOLDER_STORE,'readonly');
+        const req = tx.objectStore(FOLDER_STORE).getAll();
+        req.onsuccess = ()=>resolve(req.result||[]);
+        req.onerror = ()=>reject(req.error);
+      });
+    }catch(err){ return []; }
+  }
+  async function folderAdd(name){
+    const db = await openGalleryDb();
+    return new Promise((resolve,reject)=>{
+      const tx = db.transaction(FOLDER_STORE,'readwrite');
+      tx.objectStore(FOLDER_STORE).put({name, createdAt: Date.now()});
+      tx.oncomplete = resolve;
+      tx.onerror = ()=>reject(tx.error);
+    });
+  }
+  // Deletes a folder but never touches the images in it — they fall back to
+  // Unsorted so nothing in the gallery is ever lost by tidying up folders.
+  async function folderDeleteAndUnsort(name){
+    const db = await openGalleryDb();
+    return new Promise((resolve,reject)=>{
+      const tx = db.transaction([FOLDER_STORE, GALLERY_STORE],'readwrite');
+      tx.objectStore(FOLDER_STORE).delete(name);
+      const imgStore = tx.objectStore(GALLERY_STORE);
+      const cursorReq = imgStore.openCursor();
+      cursorReq.onsuccess = (e)=>{
+        const cursor = e.target.result;
+        if(cursor){
+          if(cursor.value.folder === name){
+            const rec = cursor.value; rec.folder = '';
+            cursor.update(rec);
+          }
+          cursor.continue();
+        }
+      };
+      tx.oncomplete = resolve;
+      tx.onerror = ()=>reject(tx.error);
+    });
+  }
   // Saves (or refreshes) one imported file into the gallery. Never blocks or
   // fails the actual import — any error here is swallowed after logging, so
   // a gallery hiccup never stops a design from landing on the sheet.
@@ -580,25 +646,64 @@
             thumbBlob,
             nativeW: iw, nativeH: ih,
             addedAt: existing ? existing.addedAt : now,
-            lastUsedAt: now
+            lastUsedAt: now,
+            folder: existing ? (existing.folder||'') : '' // keep whatever folder it was already sorted into
           });
         };
         tx.oncomplete = resolve;
         tx.onerror = ()=>reject(tx.error);
       });
-      renderGallery();
+      refreshGalleryData();
     }catch(err){
       console.error('Could not save to gallery:', err);
     }
   }
-  async function renderGallery(){
-    const records = await galleryGetAll();
-    records.sort((a,b)=>(b.lastUsedAt||b.addedAt||0)-(a.lastUsedAt||a.addedAt||0));
-    galleryCountEl.textContent = records.length ? records.length : '';
-    galleryClearBtn.disabled = !records.length;
+
+  // ---------- gallery window: rendering + folder navigation ----------
+  let galleryRecords = [];      // cached image records from the last refresh
+  let galleryFolderNames = [];  // cached folder names from the last refresh
+  let galleryActiveFolder = null; // null = "All Images", '' = "Unsorted", else a folder name
+  let galleryMoveMenuEl = null;
+
+  async function refreshGalleryData(){
+    const [records, folders] = await Promise.all([galleryGetAll(), folderGetAll()]);
+    galleryRecords = records;
+    galleryFolderNames = folders.map(f=>f.name).sort((a,b)=>a.localeCompare(b));
+    if(galleryActiveFolder && !galleryFolderNames.includes(galleryActiveFolder)) galleryActiveFolder = null;
+    galleryCountEl.textContent = galleryRecords.length ? galleryRecords.length : '';
+    renderGalleryFolders();
+    renderGalleryGrid();
+  }
+  function buildFolderRow(label, value, count, deletable){
+    const row = document.createElement('div');
+    const isActive = galleryActiveFolder === value;
+    row.className = 'gallery-folder-row'+(isActive?' active':'');
+    row.dataset.value = value===null ? '__all__' : value;
+    row.innerHTML = `<span class="fname">${label}</span><span class="fcount">${count}</span>`+
+      (deletable ? `<button class="frm" type="button" data-folder="${label}" title="Delete folder">✕</button>` : '');
+    return row;
+  }
+  function renderGalleryFolders(){
+    galleryFolderListEl.innerHTML = '';
+    const allCount = galleryRecords.length;
+    const unsortedCount = galleryRecords.filter(r=>!r.folder).length;
+    galleryFolderListEl.appendChild(buildFolderRow('All Images', null, allCount, false));
+    galleryFolderListEl.appendChild(buildFolderRow('Unsorted', '', unsortedCount, false));
+    for(const name of galleryFolderNames){
+      const count = galleryRecords.filter(r=>r.folder===name).length;
+      galleryFolderListEl.appendChild(buildFolderRow(name, name, count, true));
+    }
+  }
+  function renderGalleryGrid(){
+    const filtered = galleryActiveFolder===null ? galleryRecords : galleryRecords.filter(r=>(r.folder||'')===galleryActiveFolder);
+    const sorted = [...filtered].sort((a,b)=>(b.lastUsedAt||b.addedAt||0)-(a.lastUsedAt||a.addedAt||0));
+    galleryClearBtn.disabled = !galleryRecords.length;
     galleryGridEl.innerHTML = '';
-    if(!records.length){ galleryGridEl.innerHTML = '<div class="empty-note">No imported images yet.</div>'; return; }
-    for(const rec of records){
+    if(!sorted.length){
+      galleryGridEl.innerHTML = `<div class="empty-note">${galleryRecords.length ? 'No images in this folder yet.' : 'No imported images yet.'}</div>`;
+      return;
+    }
+    for(const rec of sorted){
       const cell = document.createElement('div');
       cell.className = 'gallery-cell';
       cell.dataset.hash = rec.hash;
@@ -611,12 +716,45 @@
         img.onload = ()=>setTimeout(()=>URL.revokeObjectURL(url), 4000);
         cell.appendChild(img);
       }
-      const rm = document.createElement('button');
-      rm.className = 'gallery-rm'; rm.type = 'button'; rm.title = 'Remove from gallery';
-      rm.dataset.hash = rec.hash; rm.textContent = '✕';
-      cell.appendChild(rm);
+      const actions = document.createElement('div');
+      actions.className = 'gallery-cell-actions';
+      actions.innerHTML = `<button class="gallery-move" type="button" data-hash="${rec.hash}" title="Move to folder">📁</button><button class="gallery-rm" type="button" data-hash="${rec.hash}" title="Remove from gallery">✕</button>`;
+      cell.appendChild(actions);
       galleryGridEl.appendChild(cell);
     }
+  }
+  function closeGalleryMoveMenu(){
+    if(galleryMoveMenuEl){ galleryMoveMenuEl.remove(); galleryMoveMenuEl = null; }
+    document.removeEventListener('mousedown', onGalleryMoveMenuOutsideClick, true);
+  }
+  function onGalleryMoveMenuOutsideClick(e){
+    if(galleryMoveMenuEl && !galleryMoveMenuEl.contains(e.target)) closeGalleryMoveMenu();
+  }
+  function openGalleryMoveMenu(btn){
+    closeGalleryMoveMenu();
+    const hash = btn.dataset.hash;
+    const options = [{label:'Unsorted', value:''}, ...galleryFolderNames.map(n=>({label:n, value:n}))];
+    const menu = document.createElement('div');
+    menu.className = 'gallery-move-menu';
+    menu.innerHTML = options.map(o=>`<button type="button" data-value="${o.value}">${o.label}</button>`).join('')
+      || `<div class="empty-note" style="padding:8px;">No folders yet</div>`;
+    document.body.appendChild(menu);
+    const rect = btn.getBoundingClientRect();
+    const menuRect = menu.getBoundingClientRect();
+    let left = Math.min(rect.left, window.innerWidth - menuRect.width - 8);
+    let top = rect.bottom + 4;
+    if(top + menuRect.height > window.innerHeight - 8) top = rect.top - menuRect.height - 4;
+    menu.style.left = Math.max(8,left)+'px';
+    menu.style.top = Math.max(8,top)+'px';
+    menu.addEventListener('click', async (e)=>{
+      const optBtn = e.target.closest('button[data-value]');
+      if(!optBtn) return;
+      await galleryMoveToFolder(hash, optBtn.dataset.value);
+      closeGalleryMoveMenu();
+      await refreshGalleryData();
+    });
+    galleryMoveMenuEl = menu;
+    setTimeout(()=>document.addEventListener('mousedown', onGalleryMoveMenuOutsideClick, true), 0);
   }
   async function addGalleryItemToSheet(hash){
     const rec = await galleryGet(hash);
@@ -624,12 +762,44 @@
     const file = new File([rec.fileBlob], rec.name, {type: rec.fileBlob.type||''});
     await addFiles([file]);
   }
+  galleryFolderListEl.addEventListener('click', async (e)=>{
+    const frmBtn = e.target.closest('.frm');
+    if(frmBtn){
+      e.stopPropagation();
+      const name = frmBtn.dataset.folder;
+      if(confirm(`Delete folder "${name}"? Its images move back to Unsorted — nothing is removed from the gallery.`)){
+        await folderDeleteAndUnsort(name);
+        if(galleryActiveFolder === name) galleryActiveFolder = null;
+        await refreshGalleryData();
+      }
+      return;
+    }
+    const row = e.target.closest('.gallery-folder-row');
+    if(row){
+      const raw = row.dataset.value;
+      galleryActiveFolder = raw === '__all__' ? null : raw;
+      renderGalleryFolders();
+      renderGalleryGrid();
+    }
+  });
+  async function createFolderFromInput(){
+    const name = newFolderInput.value.trim();
+    if(!name) return;
+    newFolderInput.value = '';
+    if(!galleryFolderNames.includes(name)) await folderAdd(name);
+    galleryActiveFolder = name;
+    await refreshGalleryData();
+  }
+  newFolderBtn.addEventListener('click', createFolderFromInput);
+  newFolderInput.addEventListener('keydown', (e)=>{ if(e.key==='Enter'){ e.preventDefault(); createFolderFromInput(); } });
   galleryGridEl.addEventListener('click', async (e)=>{
+    const moveBtn = e.target.closest('.gallery-move');
+    if(moveBtn){ e.stopPropagation(); openGalleryMoveMenu(moveBtn); return; }
     const rmBtn = e.target.closest('.gallery-rm');
     if(rmBtn){
       e.stopPropagation();
       await galleryDelete(rmBtn.dataset.hash);
-      renderGallery();
+      await refreshGalleryData();
       return;
     }
     const cell = e.target.closest('.gallery-cell');
@@ -638,8 +808,35 @@
   galleryClearBtn.addEventListener('click', async ()=>{
     if(!confirm('Clear all images from the gallery? This only removes the saved copies — anything already on your sheet stays put.')) return;
     await galleryClear();
-    renderGallery();
+    await refreshGalleryData();
   });
+
+  // ---------- gallery window: open/close/drag ----------
+  // Floats independently of the sheet — same non-blocking pop-out pattern as
+  // the Items window — so browsing or organizing the gallery never covers or
+  // interrupts work on the gang sheet itself.
+  openGalleryBtn.addEventListener('click', async ()=>{
+    galleryModalOverlay.style.display = 'flex';
+    await refreshGalleryData();
+  });
+  closeGalleryModalBtn.addEventListener('click', ()=>{ galleryModalOverlay.style.display = 'none'; closeGalleryMoveMenu(); });
+  let galleryModalDrag = null;
+  galleryModalOverlay.querySelector('.modal-header').addEventListener('mousedown', (e)=>{
+    if(e.target.closest('.minBtn')) return;
+    const rect = galleryModalOverlay.getBoundingClientRect();
+    galleryModalDrag = { startMouseX: e.clientX, startMouseY: e.clientY, startLeft: rect.left, startTop: rect.top };
+  });
+  window.addEventListener('mousemove', (e)=>{
+    if(!galleryModalDrag) return;
+    const dx = e.clientX - galleryModalDrag.startMouseX;
+    const dy = e.clientY - galleryModalDrag.startMouseY;
+    const x = Math.max(0, Math.min(window.innerWidth-40, galleryModalDrag.startLeft + dx));
+    const y = Math.max(0, Math.min(window.innerHeight-40, galleryModalDrag.startTop + dy));
+    galleryModalOverlay.style.left = x+'px';
+    galleryModalOverlay.style.top = y+'px';
+    galleryModalOverlay.style.right = 'auto';
+  });
+  window.addEventListener('mouseup', ()=>{ galleryModalDrag = null; });
 
   async function addFiles(fileList){
     const accepted = [...fileList].filter(f=>/\.(png|svg|tif|tiff)$/i.test(f.name));
@@ -2079,7 +2276,7 @@
   zoomOutBtn.addEventListener('click', ()=>setZoom(PX_PER_IN-10));
 
   render();
-  renderGallery();
+  refreshGalleryData();
 
   // ---------- keyboard shortcuts ----------
   // Delete / Backspace: remove the selected design(s).
